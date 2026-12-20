@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">BestSMS</string>
+    <string name="title_activity_main">BestSMS</string>
+    <string name="package_name">com.bestsms.app</string>
+    <string name="custom_url_scheme">com.bestsms.app</string>
+</resources>

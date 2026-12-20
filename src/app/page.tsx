@@ -75,6 +75,16 @@ function Avatar({ t }: { t: Thread }) {
 function clock(d = new Date()) {
   return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
+function saved(data: unknown): data is Thread[] {
+  return (
+    Array.isArray(data) &&
+    data.length > 0 &&
+    data.every(
+      (x) => typeof x?.name === "string" && Array.isArray(x.messages),
+    )
+  );
+}
+const localKey = "bestsms-demo";
 export default function Home() {
   const [threads, set] = useState(seed),
     [id, select] = useState(0),
@@ -91,10 +101,12 @@ export default function Home() {
     [ready, load] = useState(false),
     [error, warn] = useState(""),
     [group, groupBy] = useState(""),
-    [cg, setCg] = useState("");
+    [cg, setCg] = useState(""),
+    [remote, setRemote] = useState(false);
   const log = useRef<HTMLDivElement>(null),
     file = useRef<HTMLInputElement>(null),
     input = useRef<HTMLTextAreaElement>(null),
+    server = useRef(false),
     queue = useRef(Promise.resolve());
   const t = threads.find((x) => x.id === id) || threads[0],
     draft = t.draft || "",
@@ -118,16 +130,32 @@ export default function Home() {
     x.messages.filter((m) => m.due).map((m) => ({ m, x })),
   );
   useEffect(() => {
-    fetch("/api/demo")
-      .then((r) => r.json())
-      .then((data) => {
-        if (data) {
+    const restore = () => {
+      try {
+        const data = JSON.parse(localStorage.getItem(localKey) || "null");
+        if (saved(data)) {
           set(data);
-          select(data.find((x: Thread) => !x.archive)?.id ?? data[0].id);
+          select(data.find((x) => !x.archive)?.id ?? data[0].id);
         }
+      } catch {
+        // Unreadable local data — fall back to the seed conversations.
+      }
+    };
+    fetch("/api/demo")
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("offline"))))
+      .then((data) => {
+        if (saved(data)) {
+          set(data);
+          select(data.find((x) => !x.archive)?.id ?? data[0].id);
+          server.current = true;
+          setRemote(true);
+        } else restore();
         load(true);
       })
-      .catch(() => warn("Local demo only — storage unavailable."));
+      .catch(() => {
+        restore();
+        load(true);
+      });
     const esc = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         show("");
@@ -173,6 +201,13 @@ export default function Home() {
   useEffect(() => {
     if (!ready) return;
     const timer = setTimeout(() => {
+      try {
+        localStorage.setItem(localKey, JSON.stringify(threads));
+      } catch {
+        if (!server.current)
+          warn("Could not save. Try smaller photos or reset in Settings.");
+      }
+      if (!server.current) return;
       queue.current = queue.current
         .then(async () => {
           const r = await fetch("/api/demo", {
@@ -882,8 +917,11 @@ export default function Home() {
               <>
                 <p>
                   BestSMS · Demo with fictional contacts. No real messages or
-                  calls. Changes are saved for this browser on the server. Use
-                  sample photos only.
+                  calls. Changes are saved{" "}
+                  {remote
+                    ? "for this browser on the server"
+                    : "on this device"}
+                  . Use sample photos only.
                 </p>
                 <a className="action" download href="/bestsms.patch">
                   <Download />

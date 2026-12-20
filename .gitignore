@@ -28,3 +28,9 @@ next-env.d.ts
 # editor
 .vscode/
 .idea/
+
+# static export used by the Android app
+/out/
+/.next-static/
+/.api-export-backup/
+/*.apk
