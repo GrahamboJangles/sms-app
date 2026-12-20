@@ -1,0 +1,176 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index e7925e6..82dd79b 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -35,6 +35,7 @@
+         tools:targetApi="31">
+         <activity
+             android:name=".MainActivity"
++            android:windowSoftInputMode="adjustResize"
+             android:exported="true"
+             android:label="@string/app_name"
+             android:theme="@style/Theme.SMSapp">
+diff --git a/app/src/main/java/com/example/smsapp/ui/screens/ConversationListScreen.kt b/app/src/main/java/com/example/smsapp/ui/screens/ConversationListScreen.kt
+index c6b7cff..d7a5dce 100644
+--- a/app/src/main/java/com/example/smsapp/ui/screens/ConversationListScreen.kt
++++ b/app/src/main/java/com/example/smsapp/ui/screens/ConversationListScreen.kt
+@@ -13,6 +13,9 @@ import androidx.compose.foundation.lazy.LazyColumn
+ import androidx.compose.foundation.lazy.LazyRow
+ import androidx.compose.foundation.lazy.items
+ import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.MoreVert
++import androidx.compose.material3.DropdownMenu
++import androidx.compose.material3.DropdownMenuItem
+ import androidx.compose.material.icons.filled.Add
+ import androidx.compose.material.icons.filled.Archive
+ import androidx.compose.material.icons.filled.Info
+@@ -54,6 +57,7 @@ import androidx.compose.material3.AlertDialog
+ @Composable
+ fun ConversationListScreen(viewModel: SmsViewModel) {
+     var showDebugDialog by remember { mutableStateOf(false) }
++    var showActions by remember { mutableStateOf(false) }
+     var showSearch by remember { mutableStateOf(false) }
+     var selectedConversationForMenu by remember { mutableStateOf<Conversation?>(null) }
+     val selectedGroupId by remember { viewModel.selectedGroupId }
+@@ -103,26 +107,20 @@ fun ConversationListScreen(viewModel: SmsViewModel) {
+                             contentDescription = if (showSearch) "Close search" else "Search messages"
+                         )
+                     }
+-                    IconButton(onClick = {
+-                        backupLauncher.launch("bestsms-backup-${System.currentTimeMillis()}.json")
+-                    }) {
+-                        Icon(Icons.Default.FileDownload, contentDescription = "Export backup")
+-                    }
+-                    IconButton(onClick = { restoreLauncher.launch("application/json") }) {
+-                        Icon(Icons.Default.FileUpload, contentDescription = "Restore backup")
+-                    }
+-                    IconButton(onClick = { viewModel.toggleArchivedView() }) {
+-                        Icon(
+-                            imageVector = Icons.Default.Archive,
+-                            contentDescription = if (showArchived) "Hide archived" else "Show archived"
+-                        )
+-                    }
+-                    // Debug info button
+-                    IconButton(onClick = { showDebugDialog = true }) {
+-                        Icon(
+-                            imageVector = Icons.Default.Info,
+-                            contentDescription = "Debug Info"
+-                        )
++                    Box {
++                        IconButton(onClick = { showActions = true }) {
++                            Icon(Icons.Default.MoreVert, contentDescription = "More actions")
++                        }
++                        DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
++                            DropdownMenuItem(text = { Text(if (showArchived) "Return to inbox" else "Archived") },
++                                onClick = { showActions = false; viewModel.toggleArchivedView() })
++                            DropdownMenuItem(text = { Text("Export backup") },
++                                onClick = { showActions = false; backupLauncher.launch("bestsms-backup-${System.currentTimeMillis()}.json") })
++                            DropdownMenuItem(text = { Text("Restore backup") },
++                                onClick = { showActions = false; restoreLauncher.launch("application/json") })
++                            DropdownMenuItem(text = { Text("Debug info") },
++                                onClick = { showActions = false; showDebugDialog = true })
++                        }
+                     }
+                 }
+             )
+diff --git a/app/src/main/java/com/example/smsapp/ui/screens/SmsScreen.kt b/app/src/main/java/com/example/smsapp/ui/screens/SmsScreen.kt
+index 63822ac..321b935 100644
+--- a/app/src/main/java/com/example/smsapp/ui/screens/SmsScreen.kt
++++ b/app/src/main/java/com/example/smsapp/ui/screens/SmsScreen.kt
+@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+-import androidx.compose.foundation.layout.imePadding
++import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.layout.width
+@@ -208,6 +208,7 @@ fun SmsScreen(viewModel: SmsViewModel, modifier: Modifier = Modifier) {
+     }
+     
+     Scaffold(
++        modifier = modifier.imePadding(),
+         topBar = {
+             TopAppBar(
+                 title = {
+@@ -228,7 +229,7 @@ fun SmsScreen(viewModel: SmsViewModel, modifier: Modifier = Modifier) {
+                             } else {
+                                 contactNumber
+                             }
+-                            Text(displayText)
++                            Text(displayText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                         } else {
+                             Text("New Message")
+                         }
+@@ -313,38 +314,40 @@ fun SmsScreen(viewModel: SmsViewModel, modifier: Modifier = Modifier) {
+                     Divider()
+                 }
+                 
++                // Only show recipient field for new conversations
++                if (currentContact.isEmpty()) {
++                    OutlinedTextField(
++                        value = currentRecipient,
++                        onValueChange = viewModel::updateRecipient,
++                        label = { Text("Recipient(s)") },
++                        maxLines = 2,
++                        supportingText = { Text("Separate multiple numbers with commas, semicolons, or new lines") },
++                        modifier = Modifier
++                            .fillMaxWidth()
++                            .padding(bottom = 8.dp),
++                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
++                    )
++                }
++
+                 // Message input area
+                 Row(
+                     modifier = Modifier
+                         .fillMaxWidth(),
+                     verticalAlignment = Alignment.CenterVertically
+                 ) {
+-                    // Only show recipient field for new conversations
+-                    if (currentContact.isEmpty()) {
+-                        OutlinedTextField(
+-                            value = currentRecipient,
+-                            onValueChange = viewModel::updateRecipient,
+-                            label = { Text("Recipient(s)") },
+-                            supportingText = { Text("Separate multiple numbers with commas, semicolons, or new lines") },
+-                            modifier = Modifier
+-                                .fillMaxWidth()
+-                                .padding(bottom = 8.dp),
+-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
+-                        )
+-                    }
+-                    
+                     // Message input field
+                     OutlinedTextField(
+                         value = currentMessage,
+                         onValueChange = viewModel::updateMessage,
+                         label = { Text("Message") },
++                        maxLines = 3,
+                         modifier = Modifier
+                             .weight(1f)
+                             .padding(end = 8.dp),
+                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                         keyboardActions = KeyboardActions(
+                             onSend = {
+-                                if (currentMessage.isNotBlank()) {
++                                if (currentRecipient.isNotBlank() && (currentMessage.isNotBlank() || currentAttachmentUri != null)) {
+                                     viewModel.sendMessage()
+                                     focusManager.clearFocus()
+                                 }
+@@ -367,12 +370,12 @@ fun SmsScreen(viewModel: SmsViewModel, modifier: Modifier = Modifier) {
+                     // Send button
+                     IconButton(
+                         onClick = {
+-                            if (currentMessage.isNotBlank()) {
++                            if (currentRecipient.isNotBlank() && (currentMessage.isNotBlank() || currentAttachmentUri != null)) {
+                                 viewModel.sendMessage()
+                                 focusManager.clearFocus()
+                             }
+                         },
+-                        enabled = currentMessage.isNotBlank() || currentAttachmentUri != null
++                        enabled = currentRecipient.isNotBlank() && (currentMessage.isNotBlank() || currentAttachmentUri != null)
+                     ) {
+                         Icon(Icons.Default.Send, contentDescription = "Send message")
+                     }
