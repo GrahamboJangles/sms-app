@@ -25,6 +25,19 @@ import {
   X,
 } from "lucide-react";
 import { seed, Thread, Message } from "./data";
+import {
+  addSent,
+  isNative,
+  readMeta,
+  readSent,
+  RealSms,
+  writeMeta,
+  type MetaMap,
+  type NativeContact,
+  type NativeMessage,
+  type NativeThread,
+  type ThreadMeta,
+} from "./native";
 
 const emojis = [
   "❤️",
@@ -59,15 +72,10 @@ function rich(text: string) {
 function Avatar({ t }: { t: Thread }) {
   return (
     <span className="avatar">
-      {t.group ? (
-        <>
-          <img src={`/${t.id}.jpg`} alt="" />
-          <img src={`/${t.id + 1}.jpg`} alt="" />
-        </>
-      ) : t.id < 12 ? (
-        <img src={`/${t.id}.jpg`} alt="" />
+      {t.photo ? (
+        <img src={t.photo} alt="" />
       ) : (
-        t.name[0]
+        (t.name[0] ?? "?").toUpperCase()
       )}
     </span>
   );
@@ -75,6 +83,143 @@ function Avatar({ t }: { t: Thread }) {
 function clock(d = new Date()) {
   return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
+function startOfDay(d: Date) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+function dayDiff(ms: number) {
+  return Math.round(
+    (startOfDay(new Date()) - startOfDay(new Date(ms))) / 86400000,
+  );
+}
+function listTime(ms: number) {
+  const d = new Date(ms),
+    diff = dayDiff(ms);
+  if (diff <= 0) return clock(d);
+  if (diff === 1) return "Yesterday";
+  if (diff < 7) return d.toLocaleDateString("en-US", { weekday: "long" });
+  return d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    ...(d.getFullYear() === new Date().getFullYear()
+      ? {}
+      : { year: "numeric" as const }),
+  });
+}
+function bubbleTime(ms: number) {
+  const d = new Date(ms),
+    diff = dayDiff(ms);
+  if (diff <= 0) return clock(d);
+  if (diff === 1) return "Yesterday " + clock(d);
+  return (
+    d.toLocaleDateString("en-US", { month: "short", day: "numeric" }) +
+    ", " +
+    clock(d)
+  );
+}
+function dayLabel(ms: number) {
+  const d = new Date(ms),
+    diff = dayDiff(ms);
+  if (diff <= 0) return "Today";
+  if (diff === 1) return "Yesterday";
+  if (diff < 7) return d.toLocaleDateString("en-US", { weekday: "long" });
+  return d.toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    ...(d.getFullYear() === new Date().getFullYear()
+      ? {}
+      : { year: "numeric" as const }),
+  });
+}
+function digits(value: string) {
+  return value.replace(/\D/g, "");
+}
+function sameNumber(a: string, b: string) {
+  const x = digits(a),
+    y = digits(b);
+  if (!x || !y) return a.trim().toLowerCase() === b.trim().toLowerCase();
+  if (x === y) return true;
+  return x.length >= 7 && y.length >= 7 && x.slice(-10) === y.slice(-10);
+}
+function phoneKey(phone: string) {
+  let h = 0;
+  for (const ch of phone) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  return -(Math.abs(h) + 1);
+}
+function sentFor(address: string) {
+  const all = readSent();
+  if (all[address]) return all[address];
+  const key = Object.keys(all).find((k) => sameNumber(k, address));
+  return key ? all[key] : [];
+}
+function nativeToMessage(m: NativeMessage): Message {
+  return {
+    text: m.body || "",
+    time: bubbleTime(m.time),
+    at: m.time,
+    mine: m.mine,
+    image: m.image,
+  };
+}
+function fromNative(n: NativeThread, meta: ThreadMeta | undefined): Thread {
+  return {
+    id: n.id,
+    name: n.name || n.address,
+    phone: n.address,
+    photo: n.photo,
+    remote: true,
+    loaded: false,
+    groups: meta?.groups,
+    pin: meta?.pin,
+    archive: meta?.archive,
+    draft: meta?.draft,
+    unread:
+      n.unread && !(meta?.seen && meta.seen >= n.time)
+        ? n.unread
+        : undefined,
+    messages: [
+      {
+        text: n.snippet || (n.hasImage ? "Photo" : "New conversation"),
+        time: listTime(n.time),
+        at: n.time,
+        mine: n.mine,
+      },
+    ],
+  };
+}
+function localThread(
+  address: string,
+  contact: NativeContact | undefined,
+  meta: ThreadMeta | undefined,
+): Thread {
+  const items = sentFor(address);
+  return {
+    id: phoneKey(address),
+    name: contact?.name || address,
+    phone: address,
+    photo: contact?.photo,
+    remote: true,
+    loaded: true,
+    groups: meta?.groups,
+    pin: meta?.pin,
+    archive: meta?.archive,
+    draft: meta?.draft,
+    messages: items.map((s) => ({
+      text: s.body,
+      time: bubbleTime(s.at),
+      at: s.at,
+      mine: true,
+    })),
+  };
+}
+const emptyThread: Thread = {
+  id: -1,
+  name: "No conversations",
+  phone: "",
+  remote: true,
+  loaded: true,
+  placeholder: true,
+  messages: [],
+};
 function saved(data: unknown): data is Thread[] {
   return (
     Array.isArray(data) &&
@@ -102,12 +247,23 @@ export default function Home() {
     [error, warn] = useState(""),
     [group, groupBy] = useState(""),
     [cg, setCg] = useState(""),
-    [remote, setRemote] = useState(false);
+    [remote, setRemote] = useState(false),
+    [contacts, setContacts] = useState<NativeContact[]>([]);
   const log = useRef<HTMLDivElement>(null),
     file = useRef<HTMLInputElement>(null),
     input = useRef<HTMLTextAreaElement>(null),
     server = useRef(false),
-    queue = useRef(Promise.resolve());
+    queue = useRef(Promise.resolve()),
+    native = useRef(false),
+    metaRef = useRef<MetaMap>({}),
+    idRef = useRef(0),
+    threadsRef = useRef<Thread[]>(threads),
+    refreshRef = useRef<() => void>(() => {}),
+    loadRef = useRef<(x: Thread) => void>(() => {});
+  useEffect(() => {
+    idRef.current = id;
+    threadsRef.current = threads;
+  }, [id, threads]);
   const t = threads.find((x) => x.id === id) || threads[0],
     draft = t.draft || "",
     arch = folder === "Archived",
@@ -118,6 +274,7 @@ export default function Home() {
       .length;
   const listed = threads.filter(
     (x) =>
+      !x.placeholder &&
       !!x.archive === arch &&
       (filter === "All" || (filter === "Group chats" ? x.group : x.unread)) &&
       (!group || !!x.groups?.includes(group)) &&
@@ -141,21 +298,212 @@ export default function Home() {
         // Unreadable local data — fall back to the seed conversations.
       }
     };
-    fetch("/api/demo")
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("offline"))))
-      .then((data) => {
-        if (saved(data)) {
-          set(data);
-          select(data.find((x) => !x.archive)?.id ?? data[0].id);
-          server.current = true;
-          setRemote(true);
-        } else restore();
-        load(true);
-      })
-      .catch(() => {
-        restore();
-        load(true);
-      });
+    let stopNative: (() => void) | undefined;
+    if (isNative()) {
+      // Real device mode: read SMS/MMS threads and contacts through the
+      // native bridge instead of the demo API/seed data.
+      native.current = true;
+      metaRef.current = readMeta();
+      const mergeLocal = (phone: string, rows: Message[]) => {
+        const merged = new Map<number, Message>();
+        for (const m of rows) if (m.at) merged.set(m.at, m);
+        for (const s of sentFor(phone)) {
+          // Some Android versions store sent SMS in the system provider too;
+          // skip our local copy when the provider already has the message.
+          const duplicate = rows.some(
+            (r) =>
+              r.mine &&
+              r.text === s.body &&
+              Math.abs((r.at ?? 0) - s.at) < 30000,
+          );
+          if (duplicate) continue;
+          merged.set(s.at, {
+            text: s.body,
+            time: bubbleTime(s.at),
+            at: s.at,
+            mine: true,
+          });
+        }
+        return [...merged.values()].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+      };
+      const loadNativeMessages = async (x: Thread) => {
+        try {
+          const { messages } = await RealSms.getMessages({ threadId: x.id });
+          const rows = mergeLocal(x.phone, messages.map(nativeToMessage));
+          set((prev) =>
+            prev.map((v) => {
+              if (v.id !== x.id) return v;
+              const merged = new Map<number, Message>();
+              const lastRow = rows.at(-1)?.at ?? 0;
+              for (const m of rows) if (m.at) merged.set(m.at, m);
+              // Keep messages sent from this app while the history loaded.
+              for (const m of v.messages)
+                if (m.at && m.at > lastRow) merged.set(m.at, m);
+              const list = [...merged.values()].sort(
+                (a, b) => (a.at ?? 0) - (b.at ?? 0),
+              );
+              return {
+                ...v,
+                loaded: true,
+                messages: list.length ? list : v.messages,
+              };
+            }),
+          );
+        } catch {
+          // Keep the preview message if the history cannot be read.
+        }
+      };
+      loadRef.current = (x) => {
+        void loadNativeMessages(x);
+      };
+      const refresh = async (initial: boolean) => {
+        try {
+          let perm = await RealSms.checkPermissions();
+          if (
+            initial &&
+            (perm.sms !== "granted" || perm.contacts !== "granted")
+          ) {
+            perm = await RealSms.requestPermissions();
+          }
+          if (perm.sms !== "granted") {
+            if (initial) {
+              set([emptyThread]);
+              select(-1);
+              warn("Allow SMS access to see your real messages.");
+              load(true);
+            }
+            return;
+          }
+          const [res, contactRes] = await Promise.all([
+            RealSms.getThreads(),
+            perm.contacts === "granted"
+              ? RealSms.getContacts().catch(() => ({
+                  contacts: [] as NativeContact[],
+                }))
+              : Promise.resolve({ contacts: [] as NativeContact[] }),
+          ]);
+          setContacts(contactRes.contacts);
+          const meta = readMeta();
+          metaRef.current = meta;
+          const prevOpen = threadsRef.current.find(
+            (x) => x.id === idRef.current,
+          );
+          const mapped = res.threads.map((n) => fromNative(n, meta[n.address]));
+          // Overlay messages sent from this app (they are not written to the
+          // system SMS database unless we are the default SMS app).
+          for (const [address, items] of Object.entries(readSent())) {
+            if (!items.length) continue;
+            const last = items[items.length - 1];
+            let target = mapped.find((v) => sameNumber(v.phone, address));
+            if (!target) {
+              target = localThread(
+                address,
+                contactRes.contacts.find((c) => sameNumber(c.phone, address)),
+                meta[address],
+              );
+              mapped.push(target);
+            } else if (last.at >= (target.messages[0]?.at ?? 0)) {
+              target.messages = [
+                {
+                  text: last.body,
+                  time: listTime(last.at),
+                  at: last.at,
+                  mine: true,
+                },
+              ];
+            }
+          }
+          // Keep the currently open conversation fresh (new incoming SMS).
+          const same = prevOpen
+            ? mapped.find((x) => sameNumber(x.phone, prevOpen.phone))
+            : undefined;
+          if (!initial && same && prevOpen?.loaded && same.id > 0) {
+            try {
+              const { messages } = await RealSms.getMessages({
+                threadId: same.id,
+              });
+              same.messages = mergeLocal(
+                same.phone,
+                messages.map(nativeToMessage),
+              );
+              same.loaded = true;
+              same.unread = undefined;
+              meta[same.phone] = {
+                ...(meta[same.phone] ?? {}),
+                seen: Date.now(),
+              };
+              writeMeta(meta);
+            } catch {
+              // Keep preview data.
+            }
+          }
+          if (!mapped.length) mapped.push(emptyThread);
+          const lastAt = (x: Thread) => x.messages.at(-1)?.at ?? 0;
+          mapped.sort((a, b) => lastAt(b) - lastAt(a));
+          set(mapped);
+          if (initial) {
+            const openThread = mapped.find((x) => !x.archive) ?? mapped[0];
+            if (openThread) {
+              idRef.current = openThread.id;
+              select(openThread.id);
+              if (!openThread.loaded) void loadNativeMessages(openThread);
+            }
+            load(true);
+          } else if (same) {
+            idRef.current = same.id;
+            select(same.id);
+            if (prevOpen?.loaded && same.id > 0 && !same.loaded) {
+              void loadNativeMessages(same);
+            }
+          } else if (!prevOpen || prevOpen.placeholder) {
+            const openThread = mapped.find((x) => !x.archive) ?? mapped[0];
+            if (openThread) {
+              idRef.current = openThread.id;
+              select(openThread.id);
+              if (!openThread.loaded) void loadNativeMessages(openThread);
+            }
+          }
+        } catch {
+          if (initial) {
+            set([emptyThread]);
+            select(-1);
+            warn("Could not read SMS on this device.");
+            load(true);
+          }
+        }
+      };
+      refreshRef.current = () => {
+        void refresh(false);
+      };
+      void refresh(true);
+      const onVisible = () => {
+        if (document.visibilityState === "visible") void refresh(false);
+      };
+      document.addEventListener("visibilitychange", onVisible);
+      const poll = setInterval(() => {
+        if (document.visibilityState === "visible") void refresh(false);
+      }, 20000);
+      stopNative = () => {
+        document.removeEventListener("visibilitychange", onVisible);
+        clearInterval(poll);
+      };
+    } else {
+      fetch("/api/demo")
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error("offline"))))
+        .then((data) => {
+          if (saved(data)) {
+            set(data);
+            select(data.find((x) => !x.archive)?.id ?? data[0].id);
+            server.current = true;
+            setRemote(true);
+          } else restore();
+          load(true);
+        })
+        .catch(() => {
+          restore();
+          load(true);
+        });
+    }
     const esc = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         show("");
@@ -193,6 +541,7 @@ export default function Home() {
       1000,
     );
     return () => {
+      stopNative?.();
       clearInterval(timer);
       window.removeEventListener("keydown", esc);
       window.visualViewport?.removeEventListener("resize", size);
@@ -201,6 +550,21 @@ export default function Home() {
   useEffect(() => {
     if (!ready) return;
     const timer = setTimeout(() => {
+      if (native.current) {
+        const meta = metaRef.current;
+        for (const x of threads) {
+          if (!x.remote) continue;
+          meta[x.phone] = {
+            ...(meta[x.phone] ?? {}),
+            groups: x.groups?.length ? x.groups : undefined,
+            pin: x.pin || undefined,
+            archive: x.archive || undefined,
+            draft: x.draft || undefined,
+          };
+        }
+        writeMeta(meta);
+        return;
+      }
       try {
         localStorage.setItem(localKey, JSON.stringify(threads));
       } catch {
@@ -248,8 +612,15 @@ export default function Home() {
   }
   function choose(x: Thread) {
     select(x.id);
+    idRef.current = x.id;
     open(true);
     update({ unread: 0 }, x.id);
+    if (x.remote && !x.placeholder) {
+      const meta = metaRef.current;
+      meta[x.phone] = { ...(meta[x.phone] ?? {}), seen: Date.now() };
+      writeMeta(meta);
+      if (!x.loaded) loadRef.current(x);
+    }
     attach("");
     find(false);
     search("");
@@ -270,6 +641,65 @@ export default function Home() {
   }
   function send(due?: number) {
     if (!draft.trim() && !photo) return;
+    if (t.remote) {
+      if (!draft.trim()) {
+        warn("Photo messages aren't supported for real SMS yet.");
+        return;
+      }
+      if (due) {
+        warn("Scheduled sending isn't available for real SMS yet.");
+        return;
+      }
+      const body = draft.trim();
+      const at = Date.now();
+      const target = t;
+      const message: Message = {
+        text: body,
+        time: clock(new Date(at)),
+        at,
+        mine: true,
+      };
+      const resetUi = () => {
+        go("Messages");
+        focus("All");
+        groupBy("");
+        query("");
+        attach("");
+        show("");
+        find(false);
+        search("");
+      };
+      RealSms.sendSms({ address: target.phone, body })
+        .then(() => {
+          addSent(target.phone, { id: String(at), body, at });
+          const meta = metaRef.current;
+          meta[target.phone] = {
+            ...(meta[target.phone] ?? {}),
+            seen: Date.now(),
+          };
+          writeMeta(meta);
+          set((prev) => {
+            const cur = prev.find((x) => x.id === target.id) ?? target;
+            return [
+              {
+                ...cur,
+                draft: "",
+                archive: false,
+                unread: 0,
+                messages: [...cur.messages, message],
+              },
+              ...prev.filter((x) => x.id !== target.id),
+            ];
+          });
+          resetUi();
+          input.current?.focus();
+        })
+        .catch(() =>
+          warn("Could not send SMS. Check the SMS permission and signal."),
+        );
+      resetUi();
+      return;
+    }
     const message: Message = {
       text: draft.trim(),
       time: clock(),
@@ -297,9 +727,42 @@ export default function Home() {
     search("");
     input.current?.focus();
   }
+  function startChat(name: string, phone: string, photo?: string) {
+    const existing = threads.find((x) => sameNumber(x.phone, phone));
+    const x: Thread = existing ?? {
+      id: phoneKey(phone),
+      name,
+      phone,
+      photo,
+      remote: true,
+      loaded: true,
+      messages: [],
+    };
+    if (!existing) set((prev) => [x, ...prev]);
+    go(existing?.archive ? "Archived" : "Messages");
+    focus("All");
+    groupBy("");
+    query("");
+    choose(x);
+  }
   function create(value: string) {
     const name = value.trim();
     if (!name) return;
+    if (native.current) {
+      const contact = contacts.find(
+        (c) =>
+          c.name.toLowerCase() === name.toLowerCase() ||
+          sameNumber(c.phone, name),
+      );
+      const phone =
+        contact?.phone ?? (/^[+\d ()-]{3,}$/.test(name) ? name : "");
+      if (!phone) {
+        warn("Pick a contact or enter a phone number.");
+        return;
+      }
+      startChat(contact?.name ?? phone, phone, contact?.photo);
+      return;
+    }
     const existing = threads.find(
       (x) => x.name.toLowerCase() === name.toLowerCase() || x.phone === name,
     );
@@ -370,7 +833,12 @@ export default function Home() {
         )}
         <div className="grow" />
         {button("Settings", <Settings />)}
-        {button("Profile", <img src="/11.jpg" alt="" />, undefined, "profile")}
+        {button(
+          "Profile",
+          <span className="me">A</span>,
+          undefined,
+          "profile",
+        )}
       </nav>
       <aside>
         <div className="listHead">
@@ -460,7 +928,7 @@ export default function Home() {
                       <span className="grow">
                         <span className="row">
                           <strong>{x.name}</strong>
-                          <time>{last?.time}</time>
+                          <time>{last?.at ? listTime(last.at) : last?.time}</time>
                         </span>
                         <span className="row preview">
                           <span>
@@ -505,9 +973,12 @@ export default function Home() {
               <button className="identity grow" onClick={() => show("Details")}>
                 <strong>{t.name}</strong>
                 <small>
-                  {[t.group ? "Group conversation" : t.phone, ...(t.groups ?? [])].join(
-                    " · ",
-                  )}
+                  {t.placeholder
+                    ? "SMS & contacts"
+                    : [
+                        t.group ? "Group conversation" : t.phone,
+                        ...(t.groups ?? []),
+                      ].join(" · ")}
                 </small>
               </button>
               {button("Search conversation", <Search />, () => {
@@ -539,9 +1010,11 @@ export default function Home() {
                 <div className="date">
                   {inside
                     ? "Search results"
-                    : t.messages[0]?.time.includes(":")
-                      ? "Today"
-                      : t.messages[0]?.time || "Today"}
+                    : t.messages[0]?.at
+                      ? dayLabel(t.messages[0].at)
+                      : t.messages[0]?.time.includes(":")
+                        ? "Today"
+                        : t.messages[0]?.time || "Today"}
                 </div>
                 {t.messages.map((m, i) => {
                   if (!m.text.toLowerCase().includes(term.toLowerCase()))
@@ -624,11 +1097,16 @@ export default function Home() {
                   m.text.toLowerCase().includes(term.toLowerCase()),
                 ) && (
                   <p>
-                    {term ? "No matching messages" : "Send the first message"}
+                    {term
+                      ? "No matching messages"
+                      : t.placeholder
+                        ? "No messages yet"
+                        : "Send the first message"}
                   </p>
                 )}
               </div>
             </div>
+            {!t.placeholder && (
             <footer>
               {photo && (
                 <div className="attachment">
@@ -656,9 +1134,10 @@ export default function Home() {
                     r.readAsDataURL(f);
                   }}
                 />
-                {button("Attach photo", <Paperclip />, () =>
-                  file.current?.click(),
-                )}
+                {!t.remote &&
+                  button("Attach photo", <Paperclip />, () =>
+                    file.current?.click(),
+                  )}
                 <textarea
                   ref={input}
                   rows={1}
@@ -682,6 +1161,7 @@ export default function Home() {
                 {button("Send message", <Send />, () => send(), "primary")}
               </div>
             </footer>
+            )}
           </>
         )}
       </article>
@@ -739,27 +1219,84 @@ export default function Home() {
                     </button>
                   ))}
                 </div>
-                {threads
-                  .filter((x) => !cg || x.groups?.includes(cg))
-                  .map((x) => (
-                    <button
-                      className="action contact"
-                      key={x.id}
-                      onClick={() => create(x.name)}
-                    >
-                      <Avatar t={x} />
-                      <span className="grow">
-                        <strong>{x.name}</strong>
-                        <small>
-                          {x.groups?.length
-                            ? x.groups.join(" · ")
-                            : "No groups"}
-                        </small>
-                      </span>
-                    </button>
-                  ))}
-                {!threads.some((x) => !cg || x.groups?.includes(cg)) && (
-                  <p>No contacts in this group</p>
+                {native.current ? (
+                  <>
+                    {contacts
+                      .filter((c) => {
+                        if (!cg) return true;
+                        const th = threads.find((x) =>
+                          sameNumber(x.phone, c.phone),
+                        );
+                        return !!th?.groups?.includes(cg);
+                      })
+                      .map((c) => {
+                        const th = threads.find((x) =>
+                          sameNumber(x.phone, c.phone),
+                        );
+                        return (
+                          <button
+                            className="action contact"
+                            key={c.id}
+                            onClick={() => startChat(c.name, c.phone, c.photo)}
+                          >
+                            <span className="avatar">
+                              {c.photo ? (
+                                <img src={c.photo} alt="" />
+                              ) : (
+                                (c.name[0] ?? "?").toUpperCase()
+                              )}
+                            </span>
+                            <span className="grow">
+                              <strong>{c.name}</strong>
+                              <small>
+                                {c.phone}
+                                {th?.groups?.length
+                                  ? " · " + th.groups.join(" · ")
+                                  : ""}
+                              </small>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    {!contacts.some((c) => {
+                      if (!cg) return true;
+                      const th = threads.find((x) =>
+                        sameNumber(x.phone, c.phone),
+                      );
+                      return !!th?.groups?.includes(cg);
+                    }) && (
+                      <p>
+                        {contacts.length
+                          ? "No contacts in this group"
+                          : "No contacts to show. Allow contacts access to see your address book."}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {threads
+                      .filter((x) => !cg || x.groups?.includes(cg))
+                      .map((x) => (
+                        <button
+                          className="action contact"
+                          key={x.id}
+                          onClick={() => create(x.name)}
+                        >
+                          <Avatar t={x} />
+                          <span className="grow">
+                            <strong>{x.name}</strong>
+                            <small>
+                              {x.groups?.length
+                                ? x.groups.join(" · ")
+                                : "No groups"}
+                            </small>
+                          </span>
+                        </button>
+                      ))}
+                    {!threads.some((x) => !cg || x.groups?.includes(cg)) && (
+                      <p>No contacts in this group</p>
+                    )}
+                  </>
                 )}
               </>
             )}
@@ -863,7 +1400,9 @@ export default function Home() {
               </div>
             )}
             {modal === "Schedule message" &&
-              (draft.trim() || photo ? (
+              (t.remote ? (
+                <p>Scheduled sending isn&apos;t available for real SMS yet.</p>
+              ) : draft.trim() || photo ? (
                 <>
                   <p>
                     Schedule a demo message to {t.name}. It will be marked sent
@@ -909,19 +1448,18 @@ export default function Home() {
               ))}
             {modal === "Profile" && (
               <div className="action">
-                <img width="48" src="/11.jpg" alt="" />
-                Alex Morgan · Demo profile
+                <span className="me">A</span>
+                {native.current ? "You" : "Alex Morgan · Demo profile"}
               </div>
             )}
             {["Settings", "Profile"].includes(modal) && (
               <>
                 <p>
-                  BestSMS · Demo with fictional contacts. No real messages or
-                  calls. Changes are saved{" "}
-                  {remote
-                    ? "for this browser on the server"
-                    : "on this device"}
-                  . Use sample photos only.
+                  {native.current
+                    ? "BestSMS · Shows the real SMS and contacts on this device. Groups, pins, archived chats and drafts are saved on this device. Photo messages and scheduled sending aren't available yet for real SMS."
+                    : `BestSMS · Demo with fictional contacts. No real messages or calls. Changes are saved ${
+                        remote ? "for this browser on the server" : "on this device"
+                      }. Use sample photos only.`}
                 </p>
                 <a className="action" download href="/bestsms.patch">
                   <Download />
@@ -939,7 +1477,7 @@ export default function Home() {
                   Export conversations
                 </a>
                 <button className="action" onClick={() => show("Reset demo?")}>
-                  Reset demo
+                  {native.current ? "Reset local data" : "Reset demo"}
                 </button>
               </>
             )}
@@ -947,12 +1485,26 @@ export default function Home() {
               <button
                 className="action"
                 onClick={() => {
+                  if (native.current) {
+                    try {
+                      localStorage.removeItem("bestsms-native-meta");
+                      localStorage.removeItem("bestsms-native-sent");
+                    } catch {
+                      // Ignore storage errors.
+                    }
+                    metaRef.current = {};
+                    show("");
+                    refreshRef.current();
+                    return;
+                  }
                   set(seed);
                   navigate("Messages");
                   select(0);
                 }}
               >
-                Discard changes and restore sample data
+                {native.current
+                  ? "Clear local groups, pins, drafts and sent history"
+                  : "Discard changes and restore sample data"}
               </button>
             )}
           </section>

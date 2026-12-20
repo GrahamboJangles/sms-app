@@ -149,6 +149,28 @@ nav img {
   border-radius: 100%;
   border: 2px solid #8293a5;
 }
+.me {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #d6eee9;
+  color: var(--teal);
+  font-weight: 650;
+  font-size: 14px;
+  flex: none;
+}
+nav .me {
+  width: 38px;
+  height: 38px;
+  border: 2px solid #8293a5;
+  font-size: 15px;
+}
+.action .me {
+  width: 40px;
+  height: 40px;
+}
 aside {
   border-right: 1px solid var(--line);
 }
@@ -730,6 +752,11 @@ form input {
   }
   nav img {
     width: 32px;
+  }
+  nav .me {
+    width: 32px;
+    height: 32px;
+    font-size: 13px;
   }
   aside,
   .opened article {

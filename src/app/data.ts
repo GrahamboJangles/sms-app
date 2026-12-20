@@ -1,6 +1,7 @@
 export type Message = {
   text: string;
   time: string;
+  at?: number;
   mine?: boolean;
   image?: string;
   reaction?: string;
@@ -10,12 +11,16 @@ export type Thread = {
   id: number;
   name: string;
   phone: string;
+  photo?: string;
   group?: boolean;
   groups?: string[];
   pin?: boolean;
   archive?: boolean;
   unread?: number;
   draft?: string;
+  remote?: boolean;
+  loaded?: boolean;
+  placeholder?: boolean;
   messages: Message[];
 };
 const seedGroups: Record<number, string[]> = {
