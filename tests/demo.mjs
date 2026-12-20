@@ -101,6 +101,42 @@ try {
   await click("Restore conversation");
   await click("Messages");
   await page.locator(".thread").filter({ hasText: "Test contact" }).waitFor();
+  await page.locator(".thread").filter({ hasText: "Test contact" }).click();
+  await click("More options");
+  await page
+    .locator(".dialog .chips button")
+    .filter({ hasText: "Friends" })
+    .click();
+  await page.locator(".dialog input[name=group]").fill("Hiking Buddies");
+  await page.locator(".dialog input[name=group]").press("Enter");
+  assert.deepEqual(
+    await page.locator(".dialog .chips .chosen").allInnerTexts(),
+    ["Friends", "Hiking Buddies"],
+  );
+  await click("Close");
+  await page.waitForTimeout(700);
+  await page.reload({ waitUntil: "networkidle" });
+  await page.locator(".thread").filter({ hasText: "Test contact" }).click();
+  await click("More options");
+  assert.deepEqual(
+    await page.locator(".dialog .chips .chosen").allInnerTexts(),
+    ["Friends", "Hiking Buddies"],
+  );
+  await click("Close");
+  await page
+    .locator(".filters.tags button")
+    .filter({ hasText: "Friends" })
+    .click();
+  assert.equal(await page.locator(".thread").count(), 6);
+  await page
+    .locator(".filters.tags button")
+    .filter({ hasText: "Hiking Buddies" })
+    .click();
+  assert.equal(await page.locator(".thread").count(), 1);
+  await page
+    .locator(".filters.tags button")
+    .filter({ hasText: "Everyone" })
+    .click();
   assert.deepEqual(errors, []);
   console.log("Interactions passed");
 } finally {

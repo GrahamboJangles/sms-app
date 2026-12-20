@@ -20,6 +20,7 @@ import {
   Settings,
   Smile,
   SquarePen,
+  Tag,
   Users,
   X,
 } from "lucide-react";
@@ -88,7 +89,9 @@ export default function Home() {
     [view, zoom] = useState(""),
     [index, pick] = useState(0),
     [ready, load] = useState(false),
-    [error, warn] = useState("");
+    [error, warn] = useState(""),
+    [group, groupBy] = useState(""),
+    [cg, setCg] = useState("");
   const log = useRef<HTMLDivElement>(null),
     file = useRef<HTMLInputElement>(null),
     input = useRef<HTMLTextAreaElement>(null),
@@ -96,12 +99,17 @@ export default function Home() {
   const t = threads.find((x) => x.id === id) || threads[0],
     draft = t.draft || "",
     arch = folder === "Archived",
-    total = threads.filter((x) => x.unread && !x.archive).length;
+    total = threads.filter((x) => x.unread && !x.archive).length,
+    groups = [...new Set(threads.flatMap((x) => x.groups ?? []))].sort();
+  const countIn = (g: string) =>
+    threads.filter((x) => !!x.archive === arch && (!g || x.groups?.includes(g)))
+      .length;
   const listed = threads.filter(
     (x) =>
       !!x.archive === arch &&
-      (filter === "All" || (filter === "Groups" ? x.group : x.unread)) &&
-      [x.name, x.phone, ...x.messages.map((m) => m.text)]
+      (filter === "All" || (filter === "Group chats" ? x.group : x.unread)) &&
+      (!group || !!x.groups?.includes(group)) &&
+      [x.name, x.phone, ...(x.groups ?? []), ...x.messages.map((m) => m.text)]
         .join(" ")
         .toLowerCase()
         .includes(q.trim().toLowerCase()),
@@ -187,6 +195,22 @@ export default function Home() {
   function update(change: Partial<Thread>, key = t.id) {
     set((prev) => prev.map((x) => (x.id === key ? { ...x, ...change } : x)));
   }
+  function toggleGroup(name: string) {
+    const current = t.groups ?? [];
+    update({
+      groups: current.includes(name)
+        ? current.filter((g) => g !== name)
+        : [...current, name],
+    });
+  }
+  function addGroup(value: string) {
+    const name = value.trim();
+    if (!name) return;
+    const existing =
+      groups.find((g) => g.toLowerCase() === name.toLowerCase()) ?? name;
+    const current = t.groups ?? [];
+    if (!current.includes(existing)) update({ groups: [...current, existing] });
+  }
   function choose(x: Thread) {
     select(x.id);
     open(true);
@@ -199,6 +223,7 @@ export default function Home() {
   function navigate(name: string) {
     go(name);
     focus("All");
+    groupBy("");
     query("");
     open(false);
     show("");
@@ -229,6 +254,7 @@ export default function Home() {
     ]);
     go("Messages");
     focus("All");
+    groupBy("");
     query("");
     attach("");
     show("");
@@ -251,6 +277,7 @@ export default function Home() {
     if (!existing) set([x, ...threads]);
     go(x.archive ? "Archived" : "Messages");
     focus("All");
+    groupBy("");
     query("");
     choose(x);
   }
@@ -295,7 +322,10 @@ export default function Home() {
           () => navigate("Messages"),
           !arch ? "active" : "",
         )}
-        {button("Contacts", <Users />)}
+        {button("Contacts", <Users />, () => {
+          setCg("");
+          show("Contacts");
+        })}
         {button("Scheduled", <Clock3 />)}
         {button(
           "Archived",
@@ -311,7 +341,15 @@ export default function Home() {
         <div className="listHead">
           <div className="row">
             <h1>{folder}</h1>
-            {button("New message", <SquarePen />, undefined, "primary")}
+            {button(
+              "New message",
+              <SquarePen />,
+              () => {
+                setCg("");
+                show("New message");
+              },
+              "primary",
+            )}
           </div>
           <label className="search">
             <Search />
@@ -324,7 +362,7 @@ export default function Home() {
             {q && button("Clear", <X />, () => query(""))}
           </label>
           <div className="filters">
-            {["All", "Unread", "Groups"].map((f) => (
+            {["All", "Unread", "Group chats"].map((f) => (
               <button
                 key={f}
                 onClick={() => focus(f)}
@@ -334,6 +372,27 @@ export default function Home() {
                 {f === "Unread" && !!total && !arch && <b>{total}</b>}
               </button>
             ))}
+          </div>
+          <div className="filters tags" aria-label="Filter by contact group">
+            {["", ...groups].map((g) => (
+              <button
+                key={g || "everyone"}
+                onClick={() => groupBy(g)}
+                className={group === g ? "chosen" : ""}
+                aria-pressed={group === g}
+                title={g ? `Show ${g} only` : "Show everyone"}
+              >
+                {g || "Everyone"}
+                {!!g && <b>{countIn(g)}</b>}
+              </button>
+            ))}
+            <button
+              onClick={() => show("Details")}
+              aria-label="Edit groups"
+              title="Edit groups"
+            >
+              <Plus size={14} />
+            </button>
           </div>
         </div>
         <div className="list">
@@ -410,7 +469,11 @@ export default function Home() {
               <Avatar t={t} />
               <button className="identity grow" onClick={() => show("Details")}>
                 <strong>{t.name}</strong>
-                <small>{t.group ? "Group conversation" : t.phone}</small>
+                <small>
+                  {[t.group ? "Group conversation" : t.phone, ...(t.groups ?? [])].join(
+                    " · ",
+                  )}
+                </small>
               </button>
               {button("Search conversation", <Search />, () => {
                 find(!inside);
@@ -628,21 +691,88 @@ export default function Home() {
                     <Plus />
                   </button>
                 </form>
-                {threads.map((x) => (
-                  <button
-                    className="action"
-                    key={x.id}
-                    onClick={() => create(x.name)}
-                  >
-                    <Avatar t={x} />
-                    {x.name}
-                  </button>
-                ))}
+                <div className="filters tags" aria-label="Filter contacts by group">
+                  {["", ...groups].map((g) => (
+                    <button
+                      type="button"
+                      key={g || "everyone"}
+                      onClick={() => setCg(g)}
+                      className={cg === g ? "chosen" : ""}
+                      aria-pressed={cg === g}
+                    >
+                      {g || "Everyone"}
+                    </button>
+                  ))}
+                </div>
+                {threads
+                  .filter((x) => !cg || x.groups?.includes(cg))
+                  .map((x) => (
+                    <button
+                      className="action contact"
+                      key={x.id}
+                      onClick={() => create(x.name)}
+                    >
+                      <Avatar t={x} />
+                      <span className="grow">
+                        <strong>{x.name}</strong>
+                        <small>
+                          {x.groups?.length
+                            ? x.groups.join(" · ")
+                            : "No groups"}
+                        </small>
+                      </span>
+                    </button>
+                  ))}
+                {!threads.some((x) => !cg || x.groups?.includes(cg)) && (
+                  <p>No contacts in this group</p>
+                )}
               </>
             )}
             {modal === "Details" && (
               <>
-                <p>{t.group ? "Group conversation" : t.phone}</p>
+                <p>
+                  {[t.group ? "Group conversation" : t.phone, ...(t.groups ?? [])].join(
+                    " · ",
+                  )}
+                </p>
+                <div className="groupPicker">
+                  <h3>
+                    <Tag size={14} /> Contact groups
+                  </h3>
+                  <div className="chips">
+                    {groups.map((g) => (
+                      <button
+                        type="button"
+                        key={g}
+                        className={t.groups?.includes(g) ? "chosen" : ""}
+                        aria-pressed={!!t.groups?.includes(g)}
+                        onClick={() => toggleGroup(g)}
+                      >
+                        {g}
+                      </button>
+                    ))}
+                    {!groups.length && <small>No groups yet.</small>}
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      addGroup(
+                        String(new FormData(e.currentTarget).get("group") ?? ""),
+                      );
+                      e.currentTarget.reset();
+                    }}
+                  >
+                    <input
+                      name="group"
+                      placeholder="New group name"
+                      required
+                      maxLength={24}
+                    />
+                    <button className="primary icon" title="Create group">
+                      <Plus />
+                    </button>
+                  </form>
+                </div>
                 <button
                   className="action"
                   onClick={() => {

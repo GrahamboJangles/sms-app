@@ -11,11 +11,25 @@ export type Thread = {
   name: string;
   phone: string;
   group?: boolean;
+  groups?: string[];
   pin?: boolean;
   archive?: boolean;
   unread?: number;
   draft?: string;
   messages: Message[];
+};
+const seedGroups: Record<number, string[]> = {
+  0: ["Friends"],
+  1: ["Coworkers"],
+  2: ["Friends"],
+  3: ["Coworkers"],
+  4: ["Family"],
+  5: ["Friends"],
+  6: ["Friends"],
+  7: ["Coworkers"],
+  8: ["Coworkers", "Friends"],
+  9: ["Neighbors"],
+  10: ["Family"],
 };
 export const seed: Thread[] = [
   ["Maya Chen", "Perfect! See you then 😊", "10:42 AM"],
@@ -34,6 +48,7 @@ export const seed: Thread[] = [
   id,
   phone: `(415) 555-01${String(id + 10)}`,
   group: id === 2 || id === 7,
+  groups: seedGroups[id],
   pin: id < 2,
   unread: Number(n) || 0,
   archive: id === 10,

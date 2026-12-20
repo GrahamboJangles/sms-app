@@ -214,6 +214,49 @@ textarea::placeholder {
   padding: 2px 5px;
   border-radius: 8px;
 }
+.filters.tags {
+  margin-top: 9px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.filters.tags button {
+  height: 28px;
+  padding: 5px 11px;
+  font-size: 12px;
+}
+.filters.tags .chosen b {
+  background: #bfe6dc;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.chips button {
+  background: #f3f5f7;
+  padding: 6px 12px;
+  border-radius: 18px;
+  font-size: 13px;
+  font-weight: 550;
+  color: #546273;
+}
+.chips button:hover,
+.chips .chosen {
+  background: var(--pale);
+  color: #007765;
+}
+.groupPicker h3 {
+  margin: 14px 0 0;
+}
+.contact .grow {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.contact small {
+  margin-top: 2px;
+}
 .list,
 .log,
 .dialog {
