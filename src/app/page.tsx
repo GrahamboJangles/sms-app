@@ -71,10 +71,10 @@ function rich(text: string) {
 }
 function Avatar({ t }: { t: Thread }) {
   return (
-    <span className="avatar">
+    <span className={"avatar" + (t.loading ? " loading" : "")}>
       {t.photo ? (
         <img src={t.photo} alt="" />
-      ) : (
+      ) : t.loading ? null : (
         (t.name[0] ?? "?").toUpperCase()
       )}
     </span>
@@ -211,6 +211,16 @@ function localThread(
     })),
   };
 }
+const loadingThread: Thread = {
+  id: -1,
+  name: "Loading…",
+  phone: "",
+  remote: true,
+  loaded: true,
+  placeholder: true,
+  loading: true,
+  messages: [],
+};
 const emptyThread: Thread = {
   id: -1,
   name: "No conversations",
@@ -220,6 +230,7 @@ const emptyThread: Thread = {
   placeholder: true,
   messages: [],
 };
+const seeded = () => seed.find((x) => !x.archive)?.id ?? seed[0].id;
 function saved(data: unknown): data is Thread[] {
   return (
     Array.isArray(data) &&
@@ -231,8 +242,8 @@ function saved(data: unknown): data is Thread[] {
 }
 const localKey = "bestsms-demo";
 export default function Home() {
-  const [threads, set] = useState(seed),
-    [id, select] = useState(0),
+  const [threads, set] = useState<Thread[]>([loadingThread]),
+    [id, select] = useState(-1),
     [mobile, open] = useState(false),
     [folder, go] = useState("Messages"),
     [filter, focus] = useState("All"),
@@ -248,7 +259,10 @@ export default function Home() {
     [group, groupBy] = useState(""),
     [cg, setCg] = useState(""),
     [remote, setRemote] = useState(false),
-    [contacts, setContacts] = useState<NativeContact[]>([]);
+    [contacts, setContacts] = useState<NativeContact[]>([]),
+    [contactsStatus, setContactsStatus] = useState<
+      "loading" | "ready" | "denied"
+    >("loading");
   const log = useRef<HTMLDivElement>(null),
     file = useRef<HTMLInputElement>(null),
     input = useRef<HTMLTextAreaElement>(null),
@@ -256,7 +270,8 @@ export default function Home() {
     queue = useRef(Promise.resolve()),
     native = useRef(false),
     metaRef = useRef<MetaMap>({}),
-    idRef = useRef(0),
+    contactsRef = useRef<NativeContact[]>([]),
+    idRef = useRef(-1),
     threadsRef = useRef<Thread[]>(threads),
     refreshRef = useRef<() => void>(() => {}),
     loadRef = useRef<(x: Thread) => void>(() => {});
@@ -293,10 +308,16 @@ export default function Home() {
         if (saved(data)) {
           set(data);
           select(data.find((x) => !x.archive)?.id ?? data[0].id);
+          return true;
         }
       } catch {
         // Unreadable local data — fall back to the seed conversations.
       }
+      return false;
+    };
+    const loadSeed = () => {
+      set(seed);
+      select(seeded());
     };
     let stopNative: (() => void) | undefined;
     if (isNative()) {
@@ -356,6 +377,35 @@ export default function Home() {
       loadRef.current = (x) => {
         void loadNativeMessages(x);
       };
+      const loadContacts = async (
+        force: boolean,
+        contactsPerm: string | undefined,
+      ) => {
+        if (contactsPerm !== "granted") {
+          contactsRef.current = [];
+          setContacts([]);
+          setContactsStatus("denied");
+          return;
+        }
+        if (!force && contactsRef.current.length) return;
+        try {
+          const { contacts: list } = await RealSms.getContacts();
+          contactsRef.current = list;
+          setContacts(list);
+          setContactsStatus("ready");
+          set((prev) =>
+            prev.map((x) => {
+              if (!x.remote || x.id >= 0 || x.placeholder) return x;
+              const c = list.find((v) => sameNumber(v.phone, x.phone));
+              return c && (c.name !== x.name || c.photo !== x.photo)
+                ? { ...x, name: c.name, photo: c.photo }
+                : x;
+            }),
+          );
+        } catch {
+          setContactsStatus("ready");
+        }
+      };
       const refresh = async (initial: boolean) => {
         try {
           let perm = await RealSms.checkPermissions();
@@ -365,6 +415,9 @@ export default function Home() {
           ) {
             perm = await RealSms.requestPermissions();
           }
+          // Contacts load in the background so a large address book never
+          // delays showing the SMS threads.
+          void loadContacts(initial, perm.contacts);
           if (perm.sms !== "granted") {
             if (initial) {
               set([emptyThread]);
@@ -374,15 +427,7 @@ export default function Home() {
             }
             return;
           }
-          const [res, contactRes] = await Promise.all([
-            RealSms.getThreads(),
-            perm.contacts === "granted"
-              ? RealSms.getContacts().catch(() => ({
-                  contacts: [] as NativeContact[],
-                }))
-              : Promise.resolve({ contacts: [] as NativeContact[] }),
-          ]);
-          setContacts(contactRes.contacts);
+          const res = await RealSms.getThreads();
           const meta = readMeta();
           metaRef.current = meta;
           const prevOpen = threadsRef.current.find(
@@ -398,7 +443,7 @@ export default function Home() {
             if (!target) {
               target = localThread(
                 address,
-                contactRes.contacts.find((c) => sameNumber(c.phone, address)),
+                contactsRef.current.find((c) => sameNumber(c.phone, address)),
                 meta[address],
               );
               mapped.push(target);
@@ -496,11 +541,11 @@ export default function Home() {
             select(data.find((x) => !x.archive)?.id ?? data[0].id);
             server.current = true;
             setRemote(true);
-          } else restore();
+          } else if (!restore()) loadSeed();
           load(true);
         })
         .catch(() => {
-          restore();
+          if (!restore()) loadSeed();
           load(true);
         });
     }
@@ -745,11 +790,23 @@ export default function Home() {
     query("");
     choose(x);
   }
-  function create(value: string) {
+  async function create(value: string) {
     const name = value.trim();
     if (!name) return;
     if (native.current) {
-      const contact = contacts.find(
+      let list = contacts;
+      if (!list.length) {
+        try {
+          const res = await RealSms.getContacts();
+          list = res.contacts;
+          contactsRef.current = list;
+          setContacts(list);
+          setContactsStatus("ready");
+        } catch {
+          // Search only the typed value.
+        }
+      }
+      const contact = list.find(
         (c) =>
           c.name.toLowerCase() === name.toLowerCase() ||
           sameNumber(c.phone, name),
@@ -959,7 +1016,13 @@ export default function Home() {
               </section>
             ) : null;
           })}
-          {!listed.length && <p>No conversations found</p>}
+          {!listed.length && (
+            <p>
+              {threads.some((x) => x.loading)
+                ? "Loading conversations…"
+                : "No conversations found"}
+            </p>
+          )}
         </div>
       </aside>
       <article>
@@ -1099,9 +1162,11 @@ export default function Home() {
                   <p>
                     {term
                       ? "No matching messages"
-                      : t.placeholder
-                        ? "No messages yet"
-                        : "Send the first message"}
+                      : t.loading
+                        ? "Loading your messages…"
+                        : t.placeholder
+                          ? "No messages yet"
+                          : "Send the first message"}
                   </p>
                 )}
               </div>
@@ -1192,7 +1257,7 @@ export default function Home() {
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    create(String(new FormData(e.currentTarget).get("to")));
+                    void create(String(new FormData(e.currentTarget).get("to")));
                   }}
                 >
                   <input
@@ -1268,7 +1333,11 @@ export default function Home() {
                       <p>
                         {contacts.length
                           ? "No contacts in this group"
-                          : "No contacts to show. Allow contacts access to see your address book."}
+                          : contactsStatus === "loading"
+                            ? "Loading contacts…"
+                            : contactsStatus === "denied"
+                              ? "No contacts to show. Allow contacts access to see your address book."
+                              : "No contacts found on this device."}
                       </p>
                     )}
                   </>
@@ -1280,7 +1349,7 @@ export default function Home() {
                         <button
                           className="action contact"
                           key={x.id}
-                          onClick={() => create(x.name)}
+                          onClick={() => void create(x.name)}
                         >
                           <Avatar t={x} />
                           <span className="grow">

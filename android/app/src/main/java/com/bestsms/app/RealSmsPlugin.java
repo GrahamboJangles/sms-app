@@ -133,20 +133,24 @@ public class RealSmsPlugin extends Plugin {
                     int box = c.getInt(3);
                     boolean unread = c.getInt(4) == 0 && box == 1;
                     boolean mine = box != 1;
-                    MmsContent content = readMmsParts(cr, id, false);
                     ThreadAcc acc = map.get(threadId);
                     if (acc == null) {
                         acc = new ThreadAcc();
                         acc.id = threadId;
                         map.put(threadId, acc);
                     }
-                    if (acc.address == null) acc.address = mmsAddress(cr, id, mine);
                     if (unread) acc.unread++;
                     if (date >= acc.lastDate) {
+                        // Only decode MMS parts for the newest message in a
+                        // thread; older attachments aren't needed for previews.
+                        MmsContent content = readMmsParts(cr, id, false);
+                        if (acc.address == null) acc.address = mmsAddress(cr, id, mine);
                         acc.lastDate = date;
                         acc.snippet = content.text.isEmpty() ? (content.hasImage ? "Photo" : "") : content.text;
                         acc.lastMine = mine;
                         acc.hasImage = content.hasImage;
+                    } else if (acc.address == null) {
+                        acc.address = mmsAddress(cr, id, mine);
                     }
                 }
             }

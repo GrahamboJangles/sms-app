@@ -21,6 +21,7 @@ export type Thread = {
   remote?: boolean;
   loaded?: boolean;
   placeholder?: boolean;
+  loading?: boolean;
   messages: Message[];
 };
 const seedGroups: Record<number, string[]> = {

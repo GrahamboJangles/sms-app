@@ -42,7 +42,9 @@ interface RealSmsPlugin {
 // Native bridge implemented in android/app/src/main/java/com/bestsms/app/RealSmsPlugin.java.
 export const RealSms = registerPlugin<RealSmsPlugin>("RealSms");
 
-export const isNative = () => Capacitor.isNativePlatform();
+export const isNative = () =>
+  Capacitor.isNativePlatform() ||
+  (typeof window !== "undefined" && "androidBridge" in window);
 
 // Local metadata for real device threads (groups, pins, archive, drafts, read
 // markers) and messages sent from this app (the system only stores sent SMS
